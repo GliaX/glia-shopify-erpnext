@@ -262,3 +262,38 @@ def test_feed_fallback_when_report_fails(fake_frappe):
     assert stats.donations_created == 1
     donation = [d for d in fake_frappe.inserted if d["doctype"] == "Donation"][0]
     assert donation["shopify_order_id"] == "launchgood:21415308"
+
+
+CSV_NO_EMAIL = """Donation ID,First Name,Last Name,Display Name,Email,Anonymous?,Status,Donation Currency (DC),Donation Amount (DC),Project Currency (PC),Amount (May be approx.) (PC),Created Date,Created Time,Billing Country
+55500001,Mystery,Person,"Anonymous kind soul",,Public Donor,Charged,USD,25.0000,USD,25.0000,03/01/2026,00:00:00,CA
+"""
+
+
+def test_csv_row_without_email_reuses_unique_name_match(fake_frappe):
+    """A CSV row with a blank email must not mint a name-only duplicate when the
+    name resolves to exactly one known contact."""
+    fake_frappe.existing["Contact"] = {
+        "C-9": {"name": "C-9", "first_name": "Mystery", "last_name": "Person"}
+    }
+    lg = FakeLaunchGood(donors=[], report_csv=CSV_NO_EMAIL)
+    stats = sync_launchgood(lg, fake_frappe, dry_run=False, skip_stale_campaigns=False)
+
+    donations = [d for d in fake_frappe.inserted if d["doctype"] == "Donation"]
+    assert len(donations) == 1
+    assert donations[0]["contact"] == "C-9"
+    assert [d for d in fake_frappe.inserted if d["doctype"] == "Contact"] == []
+    assert stats.contacts_reused == 1
+
+
+def test_csv_row_without_email_and_ambiguous_name_still_gets_name_contact(fake_frappe):
+    """Two same-name contacts -> cannot be sure -> keep the name-only fallback."""
+    fake_frappe.existing["Contact"] = {
+        "C-8": {"name": "C-8", "first_name": "Mystery", "last_name": "Person"},
+        "C-7": {"name": "C-7", "first_name": "Mystery", "last_name": "Person"},
+    }
+    lg = FakeLaunchGood(donors=[], report_csv=CSV_NO_EMAIL)
+    sync_launchgood(lg, fake_frappe, dry_run=False, skip_stale_campaigns=False)
+
+    contacts = [d for d in fake_frappe.inserted if d["doctype"] == "Contact"]
+    assert len(contacts) == 1
+    assert contacts[0]["shopify_customer_id"].startswith("launchgood:name:")

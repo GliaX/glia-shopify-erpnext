@@ -242,6 +242,7 @@ def sync_launchgood(
                     email_map=email_map,
                     donation_keys=donation_keys,
                     ensure_contact=ensure_contact,
+                    resolver=resolver,
                     stats=stats,
                     dry_run=dry_run,
                     date_from=date_from,
@@ -290,6 +291,7 @@ def _sync_campaign_csv(
     email_map: dict[str, str],
     donation_keys: set[str],
     ensure_contact,
+    resolver: _ContactResolver,
     stats: SyncStats,
     dry_run: bool,
     date_from: str | None,
@@ -322,11 +324,28 @@ def _sync_campaign_csv(
             contact_map[ext_key] = contact_name
             stats.contacts_reused += 1
         else:
-            contact_name = ensure_contact(
-                ext_key, lambda d=donor: donor_to_contact(d), donor.donor_name
-            )
-            if contact_name and donor.email:
-                email_map.setdefault(donor.email, contact_name)
+            # Many rows carry no usable email (blank, masked or typo'd). Those
+            # still belong to a known donor when the display name resolves to
+            # exactly one contact — reuse it instead of minting a name-only
+            # duplicate (that is what produced ~1.9k split donors in Sep 2026).
+            matched = None
+            if not donor.email:
+                country = donor.address.country if donor.address else ""
+                matched = resolver.resolve(donor.donor_name, country or "")
+            if matched:
+                contact_name = matched[1]
+                contact_map[ext_key] = contact_name
+                stats.contacts_reused += 1
+            else:
+                contact_name = ensure_contact(
+                    ext_key, lambda d=donor: donor_to_contact(d), donor.donor_name
+                )
+                if contact_name:
+                    if donor.email:
+                        email_map.setdefault(donor.email, contact_name)
+                    # Let later rows with the same name resolve here too.
+                    country = donor.address.country if donor.address else ""
+                    resolver.add(donor.donor_name, country or "", ext_key, contact_name)
         if not contact_name:
             continue
         _insert_donation(
