@@ -492,6 +492,9 @@ def _cmd_sync(args: argparse.Namespace) -> int:
         api_key=cfg.settings.erpnext_api_key,
         api_secret=cfg.settings.erpnext_api_secret.get_secret_value(),
     )
+    date_from = args.since
+    if args.since_days is not None:
+        date_from = (datetime.date.today() - datetime.timedelta(days=args.since_days)).isoformat()
     log.info(
         "launchgood_sync_start",
         campaigns=args.campaign_id,
@@ -500,9 +503,6 @@ def _cmd_sync(args: argparse.Namespace) -> int:
         dry_run=args.dry_run,
         dump_dir=args.dump_dir,
     )
-    date_from = args.since
-    if args.since_days is not None:
-        date_from = (datetime.date.today() - datetime.timedelta(days=args.since_days)).isoformat()
     stats = sync_launchgood(
         lg,
         frappe,
