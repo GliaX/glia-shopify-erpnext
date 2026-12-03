@@ -159,6 +159,25 @@ safety rules apply:
    payments, transform failures, and contact/donation insert failures pull the
    cursor back to the oldest affected order, so the next run retries it.
 
+### LaunchGood (glia-sync-launchgood)
+
+No public API: it scrapes LaunchGood's internal v3/v4 endpoints with a browser
+session token. Since 2026-12-03 it runs as CronJob `glia-launchgood-sync`
+(daily 07:15 UTC) with `sync --since-days 14`:
+
+- **Token:** `LAUNCHGOOD_ACCESS_TOKEN` in `secret/glia-sync-secrets`. Copy it
+  from a logged-in browser: `copy(localStorage.getItem('token'))`. There is no
+  refresh flow — when it expires the Job fails with 401; mint a new one and
+  update the secret.
+- **Account:** `launchgood.account_id: "9657"`. The v4 `/auth/session` endpoint
+  was removed upstream, so the account id must be configured, not discovered.
+- **Donor identity:** the per-campaign Donor Report CSV is preferred (email,
+  marketing consent, project-currency amounts). The email-less public feed is
+  only a fallback — it is what caused the 2026-09 duplicate donor splits.
+- **Campaign skip:** with `--since-days`, campaigns whose newest gift predates
+  the window are skipped after one cheap probe, so a run takes ~20 s instead of
+  generating ~58 donor reports.
+
 ### Incident 2026-12-03 — 51+ missing donations (OpenProject #1299)
 
 Two independent causes, both in this repo:

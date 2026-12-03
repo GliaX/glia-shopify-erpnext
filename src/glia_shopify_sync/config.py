@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     patreon_client_secret: SecretStr = SecretStr("")
     patreon_campaign_id: str = ""  # auto-fetched via /campaigns if empty
 
+    # LaunchGood has no static API token: it is a browser session token copied
+    # from localStorage. Supplied via env/secret for the scheduled run.
+    launchgood_access_token: SecretStr = SecretStr("")
+
     # Stripe (Phase 5 checkout). Values in .env (gitignored). Leave blank to skip
     # the Stripe Settings / Payment Gateway Account step (re-run after adding).
     stripe_publishable_key: str = ""

@@ -72,6 +72,10 @@ class FakeLaunchGood:
     def iter_campaign_donations(self, campaign_id):
         yield from self._donations
 
+    def get_latest_donation_date(self, campaign_id):
+        dates = [d.get("Date") for d in self._donations if d.get("Date")]
+        return max(dates) if dates else None
+
     def get_campaign_card(self, campaign_id):
         return {"Name": "Scrubs for PTs"}
 
@@ -246,7 +250,9 @@ def test_csv_report_reuses_existing_email_contact(fake_frappe):
 
 def test_csv_report_date_filter(fake_frappe):
     lg = FakeLaunchGood(donors=[], report_csv=REPORT_CSV)
-    stats = sync_launchgood(lg, fake_frappe, dry_run=True, date_from="2026-01-01")
+    stats = sync_launchgood(
+        lg, fake_frappe, dry_run=True, date_from="2026-01-01", skip_stale_campaigns=False
+    )
     assert stats.donations_created == 1  # only the 2026-02-25 row
 
 

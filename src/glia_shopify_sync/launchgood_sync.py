@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import datetime
 import getpass
 import io
 import json
@@ -110,6 +111,7 @@ def sync_launchgood(
     date_to: str | None = None,
     dry_run: bool = False,
     dump_dir: Path | None = None,
+    skip_stale_campaigns: bool = True,
 ) -> SyncStats:
     stats = SyncStats()
     # Dedup maps are read-only, so they are loaded for dry runs too — that is
@@ -204,6 +206,23 @@ def sync_launchgood(
     dump_donations = _dump_fp(dump_dir, "donations.jsonl")
     try:
         for cid in ids:
+            if date_from and skip_stale_campaigns:
+                # Skip campaigns whose newest gift predates the window, so a
+                # scheduled run does not generate 50+ donor reports for
+                # campaigns that cannot have anything new.
+                try:
+                    latest = lg.get_latest_donation_date(cid)
+                except LaunchGoodError as e:
+                    log.warning("launchgood_probe_failed", campaign=cid, error=str(e))
+                    latest = None
+                if not latest or latest[:10] < date_from:
+                    log.info(
+                        "launchgood_campaign_skipped",
+                        campaign=cid,
+                        latest=(latest or "")[:10],
+                        since=date_from,
+                    )
+                    continue
             campaign_name = _campaign_name(lg, cid)
             try:
                 csv_text = lg.get_donor_report_csv(cid)
@@ -410,7 +429,11 @@ def _build_client(cfg: AppConfig, args: argparse.Namespace) -> LaunchGoodClient:
     lg_cfg = cfg.yaml.launchgood
     token_file = Path(args.token_file or lg_cfg.token_file or DEFAULT_TOKEN_FILE)
     account_id = args.account_id or lg_cfg.account_id or None
-    return LaunchGoodClient(token_file, account_id=account_id)
+    lg = LaunchGoodClient(token_file, account_id=account_id)
+    env_token = cfg.settings.launchgood_access_token.get_secret_value()
+    if env_token:
+        lg.use_access_token(env_token)
+    return lg
 
 
 def _cmd_login(args: argparse.Namespace) -> int:
@@ -477,11 +500,14 @@ def _cmd_sync(args: argparse.Namespace) -> int:
         dry_run=args.dry_run,
         dump_dir=args.dump_dir,
     )
+    date_from = args.since
+    if args.since_days is not None:
+        date_from = (datetime.date.today() - datetime.timedelta(days=args.since_days)).isoformat()
     stats = sync_launchgood(
         lg,
         frappe,
         campaign_ids=args.campaign_id,
-        date_from=args.since,
+        date_from=date_from,
         date_to=args.until,
         dry_run=args.dry_run,
         dump_dir=Path(args.dump_dir) if args.dump_dir else None,
@@ -510,6 +536,12 @@ def main(argv: list[str] | None = None) -> int:
     p_sync = sub.add_parser("sync", help="sync donors/donations into ERPNext")
     p_sync.add_argument("--campaign-id", action="append", default=None)
     p_sync.add_argument("--since", default=None, help="donations on/after YYYY-MM-DD")
+    p_sync.add_argument(
+        "--since-days",
+        type=int,
+        default=None,
+        help="shorthand: donations on/after N days ago (overrides --since)",
+    )
     p_sync.add_argument("--until", default=None, help="donations on/before YYYY-MM-DD")
     p_sync.add_argument("--dump-dir", default=None, help="save raw API pages here")
     p_sync.add_argument("--dry-run", action="store_true")

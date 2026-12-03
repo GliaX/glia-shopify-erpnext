@@ -146,6 +146,14 @@ class LaunchGoodClient:
         tmp.replace(self.token_file)
         self._tokens = tokens
 
+    def use_access_token(self, access_token: str) -> None:
+        """Use a token supplied out-of-band (env/secret) without writing a file."""
+        access_token = (access_token or "").strip().strip('"').strip("'")
+        if not access_token:
+            raise LaunchGoodError("empty access token")
+        self._tokens = TokenSet(access_token=access_token)
+        log.info("launchgood_token_from_env")
+
     @property
     def authenticated(self) -> bool:
         return bool(self._tokens and self._tokens.access_token)
@@ -343,6 +351,24 @@ class LaunchGoodClient:
         if r.status_code != 200:
             raise LaunchGoodError(f"report download failed ({r.status_code})")
         return r.text
+
+    def get_latest_donation_date(self, campaign_id: str | int) -> str | None:
+        """Newest donation Date for a campaign — one cheap request.
+
+        Used to skip campaigns that cannot contain anything newer than the
+        requested window without generating a donor report for each of them.
+        """
+        data = self._request(
+            "POST",
+            f"{V3_BASE}/api/projectapi/donors",
+            json_body={"id": int(campaign_id), "lastId": 0},
+        )
+        result = data.get("result") if isinstance(data, dict) else None
+        if not isinstance(result, dict):
+            return None
+        dates = [d.get("Date") for d in (result.get("donors") or []) if isinstance(d, dict)]
+        dates = [d for d in dates if d]
+        return max(dates) if dates else None
 
     def _v3_rpc(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         """POST to the legacy v3 API and unwrap {success, result}."""
