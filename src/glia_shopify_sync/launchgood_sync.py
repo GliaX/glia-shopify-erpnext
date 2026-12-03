@@ -495,7 +495,7 @@ def _cmd_sync(args: argparse.Namespace) -> int:
     log.info(
         "launchgood_sync_start",
         campaigns=args.campaign_id,
-        since=args.since,
+        since=date_from,
         until=args.until,
         dry_run=args.dry_run,
         dump_dir=args.dump_dir,
