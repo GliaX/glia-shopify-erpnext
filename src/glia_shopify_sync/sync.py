@@ -290,8 +290,15 @@ def _ensure_contact(
 
     try:
         if dry_run:
+            # Remember the would-be contact so a repeat donor is not counted
+            # twice in a dry-run preview.
+            dry_name = f"<dry:{donor.donor_name}>"
+            if cid:
+                contact_map[cid] = dry_name
+            if email:
+                email_map[email] = dry_name
             stats.contacts_created += 1
-            return f"<dry:{donor.donor_name}>"
+            return dry_name
         doc = donor_to_contact(donor)
         # Preserve an existing email-level opt-out instead of resetting it.
         if email and email in global_unsubscribed:

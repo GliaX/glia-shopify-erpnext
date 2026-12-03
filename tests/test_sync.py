@@ -234,3 +234,19 @@ def test_tag_failure_is_warning_not_cursor_blocker(fake_frappe, monkeypatch):
     assert stats.warnings
     assert not stats.errors
     assert stats.cursor_at == a["processedAt"]
+
+
+def test_dry_run_does_not_double_count_repeat_donor(fake_frappe):
+    a = _order("order_onetime_tip.json")
+    b = json.loads(json.dumps(a))
+    b["name"] = "#9999"
+    b["lineItems"]["edges"][0]["node"]["id"] = "gid://shopify/LineItem/999"
+    stats = process_orders(
+        [a, b],
+        fake_frappe,
+        donation_gids=DONATION_GIDS,
+        recurring_gids=RECURRING_GIDS,
+        dry_run=True,
+    )
+    assert stats.contacts_created == 1
+    assert stats.contacts_reused == 1
