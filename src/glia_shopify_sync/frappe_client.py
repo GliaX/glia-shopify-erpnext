@@ -150,14 +150,37 @@ class FrappeClient:
         )
         return _data(resp)
 
+    # Frappe moved tag handling over the years: `frappe.tags.add_tag` (older
+    # versions) no longer exists on v16 — the whitelisted method is now
+    # `frappe.desk.doctype.tag.tag.add_tag`. `Tag Link` is the underlying doctype
+    # and has survived every version, so it is the final fallback.
+    _ADD_TAG_METHODS = (
+        "/api/method/frappe.desk.doctype.tag.tag.add_tag",
+        "/api/method/frappe.tags.add_tag",
+    )
+
     def add_tag(self, tag: str, doctype: str, name: str) -> Any:
-        """Apply a native Frappe tag to a document (frappe.tags.add_tag)."""
-        resp = self._request(
-            "POST",
-            "/api/method/frappe.tags.add_tag",
-            json={"tag": tag, "dt": doctype, "dn": name},
-        )
-        return _data(resp)
+        """Apply a native Frappe tag to a document, tolerating version drift."""
+        last_error: Exception | None = None
+        for path in self._ADD_TAG_METHODS:
+            try:
+                resp = self._request("POST", path, json={"tag": tag, "dt": doctype, "dn": name})
+                return _data(resp)
+            except FrappeError as e:  # method missing on this Frappe version
+                last_error = e
+                continue
+        try:  # last resort: write the link row directly
+            return self.insert(
+                {
+                    "doctype": "Tag Link",
+                    "document_type": doctype,
+                    "document_name": name,
+                    "tag": tag,
+                    "title": tag,
+                }
+            )
+        except FrappeError as e:
+            raise (last_error or FrappeError(f"could not tag {doctype} {name}")) from e
 
     def get_list(
         self,

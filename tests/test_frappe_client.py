@@ -212,3 +212,46 @@ def test_get_list_single_fetch_passes_fields_and_filters():
     # always starts at offset 0 (offset pagination isn't supported by the endpoint)
     assert seen["params"]["limit_page_start"] == 0
     assert "name" in seen["params"]["fields"]
+
+
+def test_add_tag_uses_frappe16_method():
+    seen = []
+
+    def transport(method, url, *, headers, params, json, timeout):
+        seen.append(url)
+        return _resp(200, {"message": "Gaza"})
+
+    c = FrappeClient(base_url="https://x.example", api_key="k", api_secret="s", transport=transport)
+    assert c.add_tag("Gaza", "Donation", "D-1") == "Gaza"
+    assert seen[0].endswith("/api/method/frappe.desk.doctype.tag.tag.add_tag")
+
+
+def test_add_tag_falls_back_to_older_method_then_tag_link():
+    seen = []
+
+    def transport(method, url, *, headers, params, json, timeout):
+        seen.append((url, json))
+        # the v16 method is missing on this imaginary instance -> 417
+        if url.endswith("/frappe.desk.doctype.tag.tag.add_tag"):
+            return _resp(417, {"exception": "Failed to get method"})
+        if url.endswith("/api/method/frappe.tags.add_tag"):
+            return _resp(200, {"message": "ok"})
+        return _resp(200, {"data": {"name": "T-1"}})
+
+    c = FrappeClient(base_url="https://x.example", api_key="k", api_secret="s", transport=transport)
+    assert c.add_tag("Gaza", "Donation", "D-1") == "ok"
+
+
+def test_add_tag_last_resort_writes_tag_link():
+    seen = []
+
+    def transport(method, url, *, headers, params, json, timeout):
+        seen.append((url, json))
+        if "/api/method/" in url:
+            return _resp(417, {"exception": "Failed to get method"})
+        return _resp(200, {"data": {"name": "T-1", **json}})
+
+    c = FrappeClient(base_url="https://x.example", api_key="k", api_secret="s", transport=transport)
+    out = c.add_tag("Gaza", "Donation", "D-1")
+    assert out["name"] == "T-1"
+    assert any(url.endswith("/api/resource/Tag%20Link") for url, _ in seen)

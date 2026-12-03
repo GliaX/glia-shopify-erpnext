@@ -49,6 +49,9 @@ class SyncStats:
     donations_skipped: int = 0
     tags_applied: int = 0
     errors: list[str] = field(default_factory=list)
+    # Non-fatal problems (e.g. a cosmetic tag write failing). Never block the
+    # cursor or fail the run.
+    warnings: list[str] = field(default_factory=list)
     # newest processedAt seen this run (diagnostic)
     last_processed_at: str | None = None
     # what the caller should persist: min(last_processed_at, oldest unsafe order)
@@ -76,6 +79,7 @@ class SyncStats:
             )
             + f" | donations: {self.donations_created} new, {self.donations_skipped} existing"
             + (f" | tags: {self.tags_applied} applied" if self.tags_applied else "")
+            + (f" | warnings={len(self.warnings)}" if self.warnings else "")
             + (f" | errors={len(self.errors)}" if self.errors else "")
             + (f" | cursor_at={self.cursor_at}" if self.cursor_at else "")
         )
@@ -354,7 +358,9 @@ def _apply_tags(
                 frappe.add_tag(tag, "Donation", docname)
             stats.tags_applied += 1
         except Exception as e:  # noqa: BLE001
-            stats.errors.append(f"tag {tag} on {docname}: {e}")
+            # Tags are cosmetic; a tag failure must not stop the sync or pin the
+            # cursor (it did in 2026-12-03 when Frappe dropped frappe.tags).
+            stats.warnings.append(f"tag {tag} on {docname}: {e}")
 
 
 def build_clients(cfg: Any) -> tuple[ShopifyClient, FrappeClient]:
@@ -442,8 +448,12 @@ def run_sync(
 
 
 def report_stats(stats: SyncStats) -> int:
-    """Print stats + errors; return process exit code (0 ok, 1 if any errors)."""
+    """Print stats, warnings and errors; return exit code (0 ok, 1 on errors)."""
     print(stats)
+    for warning in stats.warnings[:10]:
+        print(f"  warning: {warning}", file=sys.stderr)
+    if len(stats.warnings) > 10:
+        print(f"  ... {len(stats.warnings) - 10} more warning(s)", file=sys.stderr)
     for err in stats.errors[:20]:
         print(f"  error: {err}", file=sys.stderr)
     if stats.errors:

@@ -220,3 +220,17 @@ def test_cursor_lookback_is_date_only():
     assert _cursor_to_since("2026-12-03T04:42:50Z") == "2026-12-01"
     assert _cursor_to_since("2026-12-03") == "2026-12-01"
     assert _cursor_to_since("2026-01-01T00:00:00Z") == "2025-12-30"
+
+
+def test_tag_failure_is_warning_not_cursor_blocker(fake_frappe, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("Frappe 417 method missing")
+
+    monkeypatch.setattr(fake_frappe, "add_tag", boom)
+    a = _order("order_onetime_tip.json")
+    stats = process_orders(
+        [a], fake_frappe, donation_gids=DONATION_GIDS, recurring_gids=RECURRING_GIDS
+    )
+    assert stats.warnings
+    assert not stats.errors
+    assert stats.cursor_at == a["processedAt"]
