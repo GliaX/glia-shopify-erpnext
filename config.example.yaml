@@ -123,6 +123,8 @@ shop:
   warehouse: "Finished Goods - Canada - Glia"
 
 # LaunchGood donor/donation import (glia-sync-launchgood).
+# account_id is set explicitly because the v4 `/auth/session` endpoint was
+# removed upstream (2026-12); without it the client cannot resolve the account.
 launchgood:
-  account_id: ""
+  account_id: "9657"   # Glia Inc.'s Business Account
   token_file: "./launchgood_auth.json"

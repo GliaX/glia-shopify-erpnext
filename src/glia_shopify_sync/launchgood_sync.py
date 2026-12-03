@@ -44,7 +44,13 @@ from .launchgood_transform import (
     normalize_name,
 )
 from .models import Donation, Donor
-from .sync import SyncStats, load_contact_map, load_donation_keys, report_stats
+from .sync import (
+    SyncStats,
+    load_contact_map,
+    load_donation_keys,
+    load_global_unsubscribed,
+    report_stats,
+)
 
 log = structlog.get_logger()
 
@@ -106,17 +112,23 @@ def sync_launchgood(
     dump_dir: Path | None = None,
 ) -> SyncStats:
     stats = SyncStats()
-    contact_map = {} if dry_run else load_contact_map(frappe)
-    email_map = {} if dry_run else _load_email_map(frappe)
-    donation_keys = set() if dry_run else load_donation_keys(frappe)
+    # Dedup maps are read-only, so they are loaded for dry runs too — that is
+    # what makes `--dry-run` an accurate preview (it used to look like every
+    # donation was new because the maps were empty).
+    contact_map = load_contact_map(frappe)
+    email_map = _load_email_map(frappe)
+    donation_keys = load_donation_keys(frappe)
+    # Emails that opted out globally in ERPNext. A *new* contact for one of
+    # these is created flagged, so a LaunchGood import cannot resurrect an
+    # opt-out. Existing contacts are never updated.
+    globally_unsubscribed = load_global_unsubscribed(frappe)
     resolver = _ContactResolver()
     created_this_run: dict[str, str] = {}  # ext_key -> contact_name
     # Seed the name resolver with ALL pre-existing ERPNext contacts (Shopify /
     # Patreon donors), so LaunchGood donations attributed to the same display
     # name land on the same person instead of a new name-only contact.
-    if not dry_run:
-        for full_name, contact_name in _load_contact_names(frappe):
-            resolver.add(full_name, "", f"existing:{contact_name}", contact_name)
+    for full_name, contact_name in _load_contact_names(frappe):
+        resolver.add(full_name, "", f"existing:{contact_name}", contact_name)
 
     def ensure_contact(ext_key: str, make_doc, donor_name: str) -> str | None:
         if ext_key in contact_map:
@@ -128,9 +140,17 @@ def sync_launchgood(
         try:
             if dry_run:
                 stats.contacts_created += 1
-                created_this_run[ext_key] = f"<dry:{donor_name}>"
+                contact_map[ext_key] = f"<dry:{donor_name}>"
+                created_this_run[ext_key] = contact_map[ext_key]
                 return created_this_run[ext_key]
-            saved = frappe.insert(make_doc())
+            doc = make_doc()
+            # Preserve an email-level opt-out instead of resetting it.
+            emails = {(e.get("email_id") or "").strip().lower() for e in doc.get("email_ids") or []}
+            if emails & globally_unsubscribed:
+                doc["unsubscribed"] = 1
+                stats.contacts_flagged_unsubscribed += 1
+                log.info("launchgood_contact_flagged_unsubscribed", emails=sorted(emails))
+            saved = frappe.insert(doc)
             contact_map[ext_key] = saved["name"]
             created_this_run[ext_key] = saved["name"]
             stats.contacts_created += 1
@@ -411,13 +431,20 @@ def _cmd_login(args: argparse.Namespace) -> int:
     if not token:
         return 0
     lg.save_access_token(token, expires_at=args.token_expiry or 0.0)
-    # Smoke-test the token against the session endpoint.
-    session = lg.get_session()
-    user = (session.get("currentUserData") or {}).get("email") or "?"
-    accounts = (session.get("currentUserData") or {}).get("accounts") or []
-    print(f"Token OK — logged in as {user}, {len(accounts)} account(s):")
-    for a in accounts:
-        print(f"  {a.get('accountId')}\t{a.get('type')}\t{a.get('name')}")
+    # Smoke-test the token. The v4 session endpoint has been removed upstream,
+    # so a 404 there must not invalidate the token that was just saved.
+    try:
+        session = lg.get_session()
+        user = (session.get("currentUserData") or {}).get("email") or "?"
+        accounts = (session.get("currentUserData") or {}).get("accounts") or []
+        print(f"Token OK — logged in as {user}, {len(accounts)} account(s):")
+        for a in accounts:
+            print(f"  {a.get('accountId')}\t{a.get('type')}\t{a.get('name')}")
+    except LaunchGoodError as e:
+        print("Token saved, but the session endpoint is unavailable (API drift):")
+        print(f"  {str(e)[:160]}")
+        print(f"  account_id from config: {cfg.yaml.launchgood.account_id or '(unset)'}")
+        print("  Verify with `glia-sync-launchgood campaigns`.")
     print(f"(saved to {lg.token_file})")
     return 0
 
