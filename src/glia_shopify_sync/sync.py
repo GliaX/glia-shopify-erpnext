@@ -3,15 +3,23 @@
 Pulls Orders (newest-first), transforms each into a Donor + any Donations, and
 idempotently upserts them into Frappe CRM:
 
-  * Contact  dedup by `shopify_customer_id` (pre-loaded map).
+  * Contact  dedup by `shopify_customer_id`, then by email (pre-loaded maps).
+             Existing contacts are NEVER updated, so an unsubscribe flag set in
+             ERPNext cannot be cleared by a sync.
   * Donation dedup by `shopify_order_id|shopify_line_item_id` (pre-loaded set).
 
 Re-running is safe: already-ingested records are skipped. Designed so the order
 source is an iterable (tests pass a list; the CLI passes `ShopifyClient.iter_orders`).
+
+Cursor safety: `last_processed_at` is the newest order seen, but `cursor_at` —
+what the caller persists — is pulled back to the oldest order that could not be
+fully handled (pending payment, transform/contact/insert failure). That way a
+run never advances past work it did not do.
 """
 
 from __future__ import annotations
 
+import datetime
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -32,13 +40,19 @@ log = structlog.get_logger()
 class SyncStats:
     orders_seen: int = 0
     orders_skipped_not_donation: int = 0
+    orders_deferred: int = 0
     contacts_created: int = 0
     contacts_reused: int = 0
+    contacts_reused_by_email: int = 0
+    contacts_flagged_unsubscribed: int = 0
     donations_created: int = 0
     donations_skipped: int = 0
     tags_applied: int = 0
     errors: list[str] = field(default_factory=list)
+    # newest processedAt seen this run (diagnostic)
     last_processed_at: str | None = None
+    # what the caller should persist: min(last_processed_at, oldest unsafe order)
+    cursor_at: str | None = None
 
     @property
     def donations_total(self) -> int:
@@ -46,11 +60,24 @@ class SyncStats:
 
     def __str__(self) -> str:
         return (
-            f"orders={self.orders_seen} ({self.orders_skipped_not_donation} non-donation) | "
-            f"contacts: {self.contacts_created} new, {self.contacts_reused} reused | "
-            f"donations: {self.donations_created} new, {self.donations_skipped} existing"
+            f"orders={self.orders_seen} ({self.orders_skipped_not_donation} non-donation"
+            + (f", {self.orders_deferred} deferred" if self.orders_deferred else "")
+            + ") | contacts: "
+            f"{self.contacts_created} new, {self.contacts_reused} reused"
+            + (
+                f" ({self.contacts_reused_by_email} matched by email)"
+                if self.contacts_reused_by_email
+                else ""
+            )
+            + (
+                f", {self.contacts_flagged_unsubscribed} flagged unsubscribed"
+                if self.contacts_flagged_unsubscribed
+                else ""
+            )
+            + f" | donations: {self.donations_created} new, {self.donations_skipped} existing"
             + (f" | tags: {self.tags_applied} applied" if self.tags_applied else "")
             + (f" | errors={len(self.errors)}" if self.errors else "")
+            + (f" | cursor_at={self.cursor_at}" if self.cursor_at else "")
         )
 
 
@@ -74,6 +101,54 @@ def load_donation_keys(frappe: Any) -> set[str]:
     }
 
 
+def load_email_map(frappe: Any) -> dict[str, str]:
+    """Existing {lowercased email: contact_name} so a donor is never duplicated.
+
+    ERPNext does not enforce unique emails on Contact, and the Shopify sync used
+    to dedup on `shopify_customer_id` only — so a donor whose contact pre-existed
+    (imported by hand, by LaunchGood, or by an earlier sync with a different
+    customer id) could gain a *second*, subscribed Contact. That duplicate would
+    quietly re-subscribe someone who had opted out. Matching on email first
+    prevents that.
+    """
+    rows = frappe.get_list(
+        "Contact",
+        fields=["name", "email_id", "creation"],
+        filters=[["Contact", "email_id", "is", "set"]],
+    )
+    out: dict[str, str] = {}
+    # Oldest contact wins, so the original (with its unsubscribe history) is reused.
+    for r in sorted(rows, key=lambda r: r.get("creation") or ""):
+        email = (r.get("email_id") or "").strip().lower()
+        if email and email not in out:
+            out[email] = r["name"]
+    return out
+
+
+def load_global_unsubscribed(frappe: Any) -> set[str]:
+    """Emails with a global `Email Unsubscribe` record (ERPNext's opt-out store).
+
+    A *new* Contact created for one of these emails is flagged
+    `unsubscribed=1` so the sync cannot resurrect an opted-out address. Existing
+    contacts are never touched.
+    """
+    rows = frappe.get_list(
+        "Email Unsubscribe",
+        fields=["email", "global_unsubscribe"],
+        filters=[["Email Unsubscribe", "global_unsubscribe", "=", 1]],
+    )
+    return {(r.get("email") or "").strip().lower() for r in rows if r.get("email")}
+
+
+# Shopify statuses that may still become PAID; orders in these states must not
+# be skipped past, or the donation is lost when the payment settles.
+_PENDING_STATUSES = {"PENDING", "AUTHORIZED"}
+
+
+def _is_pending_payment(order: dict[str, Any]) -> bool:
+    return (order.get("displayFinancialStatus") or "").upper() in _PENDING_STATUSES
+
+
 def process_orders(
     orders: Iterable[dict[str, Any]],
     frappe: Any,
@@ -87,19 +162,40 @@ def process_orders(
     contact_map: dict[str, str] | None = None,
     donation_keys: set[str] | None = None,
     tag_skiplist: set[str] | None = None,
+    email_map: dict[str, str] | None = None,
+    global_unsubscribed: set[str] | None = None,
 ) -> SyncStats:
     stats = SyncStats()
+    # Dedup maps are read-only, so they are loaded even for a dry run — that is
+    # what makes `--dry-run` an accurate preview of what would be written.
     if contact_map is None:
-        contact_map = {} if dry_run else load_contact_map(frappe)
+        contact_map = load_contact_map(frappe)
     if donation_keys is None:
-        donation_keys = set() if dry_run else load_donation_keys(frappe)
+        donation_keys = load_donation_keys(frappe)
+    if email_map is None:
+        email_map = load_email_map(frappe)
+    if global_unsubscribed is None:
+        global_unsubscribed = load_global_unsubscribed(frappe)
     skip_tags = tag_skiplist or set()
+    unsafe_at: list[str] = []
 
     for order in orders:
         stats.orders_seen += 1
         processed_at = order.get("processedAt")
         if processed_at and (not stats.last_processed_at or processed_at > stats.last_processed_at):
             stats.last_processed_at = processed_at
+
+        # Not-yet-collected payment: skip for now, but do not move the cursor past it.
+        if paid_only and _is_pending_payment(order):
+            stats.orders_deferred += 1
+            if processed_at:
+                unsafe_at.append(processed_at)
+            log.info(
+                "defer_pending_payment",
+                name=order.get("name"),
+                status=order.get("displayFinancialStatus"),
+            )
+            continue
 
         try:
             result = transform_order(
@@ -112,14 +208,27 @@ def process_orders(
             )
         except Exception as e:  # noqa: BLE001
             stats.errors.append(f"transform {order.get('name')}: {e}")
+            if processed_at:
+                unsafe_at.append(processed_at)
             continue
 
         if result is None:
             stats.orders_skipped_not_donation += 1
             continue
 
-        contact_name = _ensure_contact(frappe, result.donor, contact_map, stats, dry_run)
+        error_count = len(stats.errors)
+        contact_name = _ensure_contact(
+            frappe,
+            result.donor,
+            contact_map,
+            email_map,
+            global_unsubscribed,
+            stats,
+            dry_run,
+        )
         if contact_name is None:
+            if processed_at:
+                unsafe_at.append(processed_at)
             continue  # error already recorded
 
         for donation in result.donations:
@@ -135,24 +244,62 @@ def process_orders(
             if created_name and donation.tags:
                 _apply_tags(frappe, created_name, donation.tags, skip_tags, stats, dry_run)
 
+        # Any insertion failure for this order: retry it on the next run.
+        if len(stats.errors) > error_count and processed_at:
+            unsafe_at.append(processed_at)
+
+    # Persist the cursor back to the oldest order that was not fully handled.
+    stats.cursor_at = min(unsafe_at) if unsafe_at else stats.last_processed_at
     return stats
 
 
 def _ensure_contact(
-    frappe: Any, donor: Any, contact_map: dict[str, str], stats: SyncStats, dry_run: bool
+    frappe: Any,
+    donor: Any,
+    contact_map: dict[str, str],
+    email_map: dict[str, str],
+    global_unsubscribed: set[str],
+    stats: SyncStats,
+    dry_run: bool,
 ) -> str | None:
+    """Reuse an existing Contact (by customer id, then email) or insert a new one.
+
+    Existing contacts are never updated — in particular `unsubscribed` is never
+    written — so an opt-out in ERPNext survives every sync. A brand-new contact
+    whose email already has a global `Email Unsubscribe` is created with
+    `unsubscribed=1` rather than silently re-subscribing them.
+    """
     cid = donor.shopify_customer_id
     if cid and cid in contact_map:
         stats.contacts_reused += 1
         return contact_map[cid]
+
+    email = (donor.email or "").strip().lower()
+    if email and email in email_map:
+        existing = email_map[email]
+        stats.contacts_reused += 1
+        stats.contacts_reused_by_email += 1
+        log.info("reuse_contact_by_email", email=email, contact=existing)
+        if cid:
+            contact_map[cid] = existing
+        return existing
+
     try:
         if dry_run:
             stats.contacts_created += 1
             return f"<dry:{donor.donor_name}>"
-        saved = frappe.insert(donor_to_contact(donor))
+        doc = donor_to_contact(donor)
+        # Preserve an existing email-level opt-out instead of resetting it.
+        if email and email in global_unsubscribed:
+            doc["unsubscribed"] = 1
+            stats.contacts_flagged_unsubscribed += 1
+            log.info("new_contact_flagged_unsubscribed", email=email)
+        saved = frappe.insert(doc)
         name = saved["name"]
         if cid:
             contact_map[cid] = name
+        if email:
+            email_map[email] = name
         stats.contacts_created += 1
         return name
     except Exception as e:  # noqa: BLE001
@@ -230,6 +377,28 @@ def build_clients(cfg: Any) -> tuple[ShopifyClient, FrappeClient]:
     return shopify, frappe
 
 
+# Re-scan this many days before the stored cursor. Shopify's `processed_at:>=`
+# filter ignores the time-of-day and treats the value as a date in the SHOP's
+# timezone (America/New_York), so its effective lower bound can land up to a day
+# after the instant we ask for. Re-scanning is free because ingest is idempotent.
+_CURSOR_LOOKBACK_DAYS = 2
+
+
+def _cursor_to_since(cursor: str) -> str:
+    """Turn a stored cursor into a safe Shopify `processed_at:>=` date.
+
+    Accepts `YYYY-MM-DD` or a full ISO timestamp and returns `YYYY-MM-DD`, pulled
+    back by `_CURSOR_LOOKBACK_DAYS`. Date-only is deliberate: Shopify silently
+    truncates a timestamp to its date and applies it in shop-local time.
+    """
+    date_part = (cursor or "").strip()[:10]
+    try:
+        d = datetime.date.fromisoformat(date_part)
+    except ValueError:
+        return date_part
+    return (d - datetime.timedelta(days=_CURSOR_LOOKBACK_DAYS)).isoformat()
+
+
 def run_sync(
     cfg: Any,
     shopify: ShopifyClient,
@@ -244,9 +413,14 @@ def run_sync(
 
     `since` overrides the cursor; otherwise it resumes from the cursor (daily
     incremental), falling back to the configured backfill window on first run.
+    The cursor is converted to a date with a lookback margin before it reaches
+    Shopify, and only advanced past orders that were fully handled.
     """
-    effective_since = since or state.get_cursor() or cfg.yaml.backfill.since
-    log.info("sync_start", since=effective_since, dry_run=dry_run, limit=limit)
+    cursor = since or state.get_cursor() or cfg.yaml.backfill.since
+    effective_since = _cursor_to_since(cursor)
+    log.info(
+        "sync_start", since=cursor, shopify_since=effective_since, dry_run=dry_run, limit=limit
+    )
     orders = shopify.iter_orders(since=effective_since)
     if limit:
         orders = islice(orders, limit)
@@ -262,8 +436,8 @@ def run_sync(
         dry_run=dry_run,
         tag_skiplist=set(cfg.yaml.sync.tag_skiplist),
     )
-    if not dry_run and stats.last_processed_at:
-        state.set_cursor(stats.last_processed_at)
+    if not dry_run and stats.cursor_at:
+        state.set_cursor(stats.cursor_at)
     return stats
 
 
@@ -283,6 +457,8 @@ __all__ = [
     "build_clients",
     "load_contact_map",
     "load_donation_keys",
+    "load_email_map",
+    "load_global_unsubscribed",
     "process_orders",
     "report_stats",
     "run_sync",

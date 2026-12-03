@@ -135,15 +135,46 @@ Custom doctype (module: `Glia`, `issingle: 0`, `custom: 1`). Created by `glia-sy
 - App URL: `https://shopify.dev/apps/default-app-home` (placeholder).
 
 ### Data model
-- **Source:** Shopify Orders (GraphQL Admin API), filtered by a curated allow-list of 17 donation product IDs.
-- **Donor:** `Contact` (dedup by `shopify_customer_id` custom field on Contact).
+- **Source:** Shopify Orders (GraphQL Admin API), filtered by a curated allow-list of 19 donation product IDs.
+- **Donor:** `Contact` (dedup by `shopify_customer_id` custom field, then by email; existing Contacts are never updated, so an ERPNext unsubscribe flag cannot be cleared by a sync. New Contacts whose email has a global `Email Unsubscribe` are created with `unsubscribed=1`.).
 - **Donation:** one per donation-product line item (orders can have multiple).
 - **Tip handling:** tip line items (`product: null`, name "Tip") are folded into the first donation's amount (`tip_mode: fold`).
 - **Currency:** dual — `amount`/`currency` = shop money (CAD); `amount_presentment`/`currency_presentment` = donor's original currency.
 - **Tags:** product tags + order tags (combined, deduped, minus skip-list `Donate/Contribute/Campaigns`) applied as native ERPNext tags.
 
 ### Donation product allow-list (config.yaml)
-17 product IDs. The store has ~50 products total (merch, services, devices, education) — only donation products are synced. See `config.example.yaml` for the full list + the 3 explicitly-excluded products (Mobilizing Innovation course, Oakville admission, Glia Gift Card).
+19 product IDs (was 17 until 2026-12-03 — see the incident below). The store has ~50 products total (merch, services, devices, education) — only donation products are synced. See `config.example.yaml` for the full list + the 3 explicitly-excluded products (Mobilizing Innovation course, Oakville admission, Glia Gift Card).
+
+### Incremental cursor (2026-12-03 fix)
+
+`Glia Sync State.last_processed_at` stores the newest **fully handled** order. Two
+safety rules apply:
+
+1. **Shopify's `processed_at:>=` filter is date-granular and shop-local.** It
+   ignores any time-of-day and applies the value as a date in
+   `America/New_York`, so a timestamp cursor can silently start up to a day
+   late. `run_sync` therefore passes a **date** pulled back
+   `_CURSOR_LOOKBACK_DAYS` (2) days. Re-scanning is free — ingest is idempotent.
+2. **The cursor never advances past unfinished work.** Pending/authorized
+   payments, transform failures, and contact/donation insert failures pull the
+   cursor back to the oldest affected order, so the next run retries it.
+
+### Incident 2026-12-03 — 51+ missing donations (OpenProject #1299)
+
+Two independent causes, both in this repo:
+
+- `Donation` (`8100323983459`) and `Recurring Donation` (`8100324245603`) were
+  created 2026-08-06 but never added to `donation_product_ids`, which was seeded
+  2026-07-28. **107 orders / CAD ~42k** were skipped as "not donations" between
+  6 Aug and 3 Dec. One allow-list ID was also stale (`8016908225635` → the real
+  "Dhul Hijjah Daily Giving" is `8017543921763`).
+- A cursor landing between 00:00Z and 05:00Z hit the date/timezone filter gap
+  above and lost a handful of orders (`#7190`, `#7256`, `#7276`, `#7277`,
+  `#6953`, `#6954`, `#6972`).
+
+Fixed here; history repaired with `glia-sync-backfill --since 2026-08-06`.
+**Lesson:** a donation product that is missing from the allow-list fails
+silently — re-check the list after any storefront change.
 
 ### Recurring detection
 Products with selling plans (Shopify Subscriptions) are flagged `donation_type=Recurring`. The recurring product IDs are in `recurring_product_ids` in config.yaml. Each billing cycle creates a new Shopify Order → one Donation per cycle.

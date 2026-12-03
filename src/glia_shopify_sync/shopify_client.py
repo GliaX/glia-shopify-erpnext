@@ -197,10 +197,18 @@ class ShopifyClient:
         `since` (YYYY-MM-DD) restricts to orders processed on/after that date.
         `max_pages` caps pagination (useful for tests / dry-run sampling).
 
+        `since` is normalised to a **date**: Shopify's `processed_at:>=` filter
+        ignores any time-of-day and applies the value as a date in the SHOP's
+        timezone (America/New_York for us). Passing a timestamp therefore does
+        NOT mean "from this instant" — it can silently start up to a day later.
+        Callers that need a precise resume point must pass a date with a margin
+        (see `sync.run_sync`, which applies a two-day lookback).
+
         NOTE: paid-status filtering is done client-side (Shopify's GraphQL
         `financial_status` query filter is unreliable); the donation sync uses
         the same approach.
         """
+        since_date = since[:10] if since else None
         cursor: str | None = None
         pages = 0
         while True:
@@ -209,7 +217,7 @@ class ShopifyClient:
                 "after": cursor,
                 "sortKey": "PROCESSED_AT",
                 "reverse": True,
-                "query": f"processed_at:>={since}" if since else None,
+                "query": f"processed_at:>={since_date}" if since_date else None,
             }
             resp = self._run_query(ORDERS_QUERY, variables)
             conn = resp["data"]["orders"]

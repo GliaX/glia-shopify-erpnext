@@ -15,7 +15,7 @@
 Shopify store and their ERPNext instance. It has two distinct efforts:
 
 1. **Donation sync** (DONE, in production) — `src/glia_shopify_sync/` (flat).
-   Pushes Shopify **donation** line items (a curated allow-list of 17 donation
+   Pushes Shopify **donation** line items (a curated allow-list of 19 donation
    product IDs in `config.yaml`) into ERPNext CRM as core `Contact` + a custom
    `Donation` doctype (module `Glia`). Patreon donors also synced. Runs as k8s
    CronJobs. See `README.md` and `OPERATIONS.md`. **LaunchGood** donors +

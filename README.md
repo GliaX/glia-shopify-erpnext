@@ -40,8 +40,9 @@ covers both one-time and recurring donations.
 ## Key design decisions
 
 - **Donation filter = curated allow-list** of Shopify product IDs in
-  `config.yaml` (the store has ~17 donation products across campaigns, not all
-  consistently typed/tagged). Review/extend the list there.
+  `config.yaml` (the store has ~19 donation products across campaigns, not all
+  consistently typed/tagged). Review/extend the list there — a product missing from it is skipped
+  SILENTLY (see the 2026-12-03 incident in `OPERATIONS.md`).
 - **Tip line items** are folded into the first donation on the order
   (`tip_mode: fold`); that Donation is flagged `includes_tip=true`.
 - **Money is dual-currency**: primary `amount`/`currency` = shop money (CAD,

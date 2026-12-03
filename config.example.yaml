@@ -13,9 +13,17 @@ default_currency: CAD
 # Everything else in the store (merch, services, devices, education, gift cards)
 # is ignored. Seeded from the live glia2 catalog on 2026-07-28; review/trim as
 # needed. When you add a new campaign product, append its numeric ID here.
+#
+# 2026-12-03: the donate widget began selling `Donation` and `Recurring
+# Donation` on 2026-08-06; they were missing here, so ~107 donation orders
+# (CAD ~42k) never reached ERPNext. A missing ID fails SILENTLY — the order is
+# only counted as "non-donation" in the stats line. Re-check this list whenever
+# the store gains a donation product.
 donation_product_ids:
   - "7962927005795"  # One Time Donation (generic)
   - "7962927038563"  # Monthly Donation (generic, recurring)
+  - "8100323983459"  # Donation (custom-amount one-time widget, created 2026-08-06)
+  - "8100324245603"  # Recurring Donation (custom-amount recurring widget, created 2026-08-06)
   - "7967052890211"  # Glia4Gaza - One-Time Gift
   - "7970874916963"  # Glia4Gaza - Monthly Gift (recurring)
   - "7970874884195"  # From Her Hands - One-Time Gift
@@ -26,7 +34,7 @@ donation_product_ids:
   - "6868033962083"  # Contribute to APIL
   - "6981732991075"  # Molded for Mercy
   - "7594391961699"  # Love Songs for Gaza, Chicago
-  - "8016908225635"  # Dhul Hijjah Daily Giving
+  - "8017543921763"  # Dhul Hijjah Daily Giving (corrected 2026-12-03; was 8016908225635 = no such product)
   - "7731735691363"  # Gaza Emergency Water Relief
   - "7196954394723"  # Gaza Medical Support Initiative
   - "7962744291427"  # Dr. Nehal Al Tarhuni's Iftar
@@ -42,6 +50,7 @@ recurring_product_ids:
   - "7962927038563"  # Monthly Donation
   - "7970874916963"  # Glia4Gaza - Monthly Gift
   - "7967053742179"  # From Her Hands - Monthly Gift
+  - "8100324245603"  # Recurring Donation
 
 # Tip handling. Some orders include a "Tip" line item (product == null) folded
 # into the order total. "fold" adds it to the first donation line on the order

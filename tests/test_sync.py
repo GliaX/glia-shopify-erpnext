@@ -113,3 +113,110 @@ def test_last_processed_at_tracked(fake_frappe):
     # newest processedAt among the two orders
     assert stats.last_processed_at in {"2026-07-28T17:18:22Z", "2026-07-28T14:08:51Z"}
     assert stats.last_processed_at == "2026-07-28T17:18:22Z"
+
+
+# --- unsubscribe safety ----------------------------------------------------
+
+
+def test_existing_contact_reused_by_email_never_duplicated(fake_frappe):
+    """A donor whose Contact exists (by email, different/absent customer id) is
+    reused, and the existing record — including its unsubscribe flag — is not
+    touched."""
+    fake_frappe.existing["Contact"] = {
+        "Existing Contact": {
+            "name": "Existing Contact",
+            "email_id": "loughryam@yahoo.com",
+            "unsubscribed": 1,
+            "creation": "2025-01-01 00:00:00",
+        }
+    }
+    orders = [_order("order_onetime_tip.json")]
+    stats = process_orders(
+        orders, fake_frappe, donation_gids=DONATION_GIDS, recurring_gids=RECURRING_GIDS
+    )
+
+    assert stats.contacts_created == 0
+    assert stats.contacts_reused == 1
+    assert stats.contacts_reused_by_email == 1
+    # Only the Donation was written; no second Contact, no update.
+    assert [d["doctype"] for d in fake_frappe.inserted] == ["Donation"]
+    donation = fake_frappe.inserted[0]
+    assert donation["contact"] == "Existing Contact"
+    assert fake_frappe.existing["Contact"]["Existing Contact"]["unsubscribed"] == 1
+
+
+def test_new_contact_flagged_when_email_has_global_unsubscribe(fake_frappe):
+    fake_frappe.existing["Email Unsubscribe"] = {
+        "EU-1": {"name": "EU-1", "email": "loughryam@yahoo.com", "global_unsubscribe": 1}
+    }
+    orders = [_order("order_onetime_tip.json")]
+    stats = process_orders(
+        orders, fake_frappe, donation_gids=DONATION_GIDS, recurring_gids=RECURRING_GIDS
+    )
+
+    contact = next(d for d in fake_frappe.inserted if d["doctype"] == "Contact")
+    assert contact["unsubscribed"] == 1
+    assert stats.contacts_flagged_unsubscribed == 1
+
+
+def test_new_contact_not_flagged_when_no_unsubscribe(fake_frappe):
+    orders = [_order("order_onetime_tip.json")]
+    stats = process_orders(
+        orders, fake_frappe, donation_gids=DONATION_GIDS, recurring_gids=RECURRING_GIDS
+    )
+    contact = next(d for d in fake_frappe.inserted if d["doctype"] == "Contact")
+    assert "unsubscribed" not in contact
+    assert stats.contacts_flagged_unsubscribed == 0
+
+
+# --- cursor safety ---------------------------------------------------------
+
+
+def test_cursor_not_advanced_past_pending_order(fake_frappe):
+    newest = _order("order_onetime_tip.json")
+    pending = json.loads(json.dumps(_order("order_recurring.json")))
+    pending["displayFinancialStatus"] = "PENDING"
+    # older order first in the iterable is irrelevant; the cursor must land on the
+    # oldest unsafe order, not on the newest successful one.
+    stats = process_orders(
+        [newest, pending], fake_frappe, donation_gids=DONATION_GIDS, recurring_gids=RECURRING_GIDS
+    )
+    assert stats.orders_deferred == 1
+    assert stats.cursor_at == pending["processedAt"]
+    assert stats.cursor_at != stats.last_processed_at
+
+
+def test_cursor_pulled_back_when_insert_fails(fake_frappe, monkeypatch):
+    newest = _order("order_onetime_tip.json")
+    failing = json.loads(json.dumps(_order("order_recurring.json")))
+
+    real_insert = fake_frappe.insert
+
+    def insert(doc):
+        if doc.get("doctype") == "Donation" and doc.get("shopify_order_name") == failing["name"]:
+            raise RuntimeError("ERPNext 500")
+        return real_insert(doc)
+
+    monkeypatch.setattr(fake_frappe, "insert", insert)
+    stats = process_orders(
+        [newest, failing], fake_frappe, donation_gids=DONATION_GIDS, recurring_gids=RECURRING_GIDS
+    )
+    assert stats.errors
+    assert stats.cursor_at == failing["processedAt"]
+
+
+def test_cursor_is_newest_when_all_handled(fake_frappe):
+    a = _order("order_onetime_tip.json")
+    b = _order("order_recurring.json")
+    stats = process_orders(
+        [a, b], fake_frappe, donation_gids=DONATION_GIDS, recurring_gids=RECURRING_GIDS
+    )
+    assert stats.cursor_at == max(a["processedAt"], b["processedAt"])
+
+
+def test_cursor_lookback_is_date_only():
+    from glia_shopify_sync.sync import _cursor_to_since
+
+    assert _cursor_to_since("2026-12-03T04:42:50Z") == "2026-12-01"
+    assert _cursor_to_since("2026-12-03") == "2026-12-01"
+    assert _cursor_to_since("2026-01-01T00:00:00Z") == "2025-12-30"
