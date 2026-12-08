@@ -275,7 +275,8 @@ can be wired at checkout. See OpenProject WP #1192 (Shopify to ERPNext Website M
 * No Donation rows existed for these gifts — they are Sales Orders only — so the restriction is
   recorded in the line-item notes of all 41 orders. Gross CAD 1,245.53 incl. shipping/tax;
   donation lines CAD 1,105.53.
-* Outstanding: the payout/transfer to Eric's project itself.
+* Payout mechanics are out of scope for this migration (handled outside it); the
+  restriction is recorded so the books can follow the decision.
 
 ### CAD-only storefront; correction to the ledger note — 2026-12-07
 
