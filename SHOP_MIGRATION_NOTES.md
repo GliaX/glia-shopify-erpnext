@@ -263,6 +263,20 @@ Missing: **dimensions** — Shopify has no L×W×H fields at all — and **Canad
 access** (developer-portal OAuth client + customer/contract number) before live rating
 can be wired at checkout. See OpenProject WP #1192 (Shopify to ERPNext Website Migration).
 
+### Steth of Hope paused; funds designated to Eric's project — 2026-12-07
+
+* Decision: the ~CAD 1,106 raised through the Steth-of-Hope donation product goes to **Eric's
+  project**; new donations are paused.
+* Website Item `WEB-ITM-0029` unpublished and all 10 `donate-to-steth-of-hope*` items disabled
+  (guest-cart API rejects the item; product gone from the grid).
+* `/donate-to-steth-of-hope` replaced with an informational pause page (Web Page
+  `steth-of-hope-paused`, HTML content) naming Eric's project and linking to `/stethoscope` and
+  `/donate-glia-project`.
+* No Donation rows existed for these gifts — they are Sales Orders only — so the restriction is
+  recorded in the line-item notes of all 41 orders. Gross CAD 1,245.53 incl. shipping/tax;
+  donation lines CAD 1,105.53.
+* Outstanding: the payout/transfer to Eric's project itself.
+
 ### CAD-only storefront; correction to the ledger note — 2026-12-07
 
 * **Decision (#29 in Adam's QA ticket):** the store is CAD-only, matching the Shopify store
