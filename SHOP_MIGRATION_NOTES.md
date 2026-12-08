@@ -670,3 +670,4 @@ retire Shopify. The donation sync (CronJobs) and the shop CLIs would then
 either stop (Shopify gone) or flip direction (ERPNext → nowhere). Out of scope
 until Phase 6 lands.
 * Footer is compacted at tablet/phone widths (Shopify-like density): tablet 630→324px, phone 664→445px; links sit beside the logo above 640px and stack into two columns below it.
+* Donation bar is single-line at all widths (55px tall; tablet keeps the lead sentence, phone drops it and keeps Monthly / amount / Donate), matching Shopify's compact header.
