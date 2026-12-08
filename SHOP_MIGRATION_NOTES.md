@@ -263,19 +263,22 @@ Missing: **dimensions** — Shopify has no L×W×H fields at all — and **Canad
 access** (developer-portal OAuth client + customer/contract number) before live rating
 can be wired at checkout. See OpenProject WP #1192 (Shopify to ERPNext Website Migration).
 
-### CAD-only storefront + CAD→USD ledger rates — 2026-12-07
+### CAD-only storefront; correction to the ledger note — 2026-12-07
 
 * **Decision (#29 in Adam's QA ticket):** the store is CAD-only, matching the Shopify store
-  (580/580 orders were CAD) and the Stripe account (both gateway accounts CAD). No
-  multi-currency storefront work. Storefront now says so: "All prices in CAD." under the
-  shop heading, `CAD $` prefixes on product prices, and "CAD" in the donation bar.
-* **Accounting fix:** company currency is USD while sales are CAD; Sales Orders carried
-  `conversion_rate = 1.0` and there were 0 Currency Exchange records. Seeded 956 Bank of
-  Canada daily USD/CAD rates and reset all 580 CAD orders plus the CAD invoice to the rate on
-  their own transaction date (0.705–0.713 USD/CAD).
-* **Daily job:** `erpnext-currency-rates` CronJob (05:15 America/Toronto) materialises the
-  last week of BoC rates; weekends/holidays carry forward the last business-day rate up front,
-  rather than relying on ERPNext's on-demand fetch at checkout time.
+  (580/580 orders CAD) and the Stripe account (both gateway accounts CAD). Storefront now says
+  so: "All prices in CAD." under the shop heading, `CAD $` prefixes on product prices, and
+  "CAD" in the donation bar.
+* **Correction:** the site has **two companies** — `Glia` (Canada, base currency **CAD**, all
+  shop transactions) and `Ministry of Health` (Palestine, base currency USD, separate). An
+  earlier query read the wrong company row and concluded Glia was USD-based; that was wrong.
+  Glia is CAD-based, so CAD sales orders and invoices correctly carry `conversion_rate = 1.0`.
+  All 580 CAD sales orders and the CAD invoice had been changed to ~0.71 and have been
+  reverted to 1.0. USD invoices in the Glia company keep their correct 1.36–1.41 USD→CAD rates.
+* **Rates retained for a real need:** Bank of Canada daily USD/CAD rates (970 Currency
+  Exchange records) and the daily `erpnext-currency-rates` CronJob remain, because USD
+  transactions do occur (LaunchGood gift history, USD grants/invoices) and CRA receipts for
+  USD gifts need the CAD-equivalent at the gift date. CAD documents must never use them.
 
 ### Tier 2 (first batch) — deployed 2026-11-21
 
