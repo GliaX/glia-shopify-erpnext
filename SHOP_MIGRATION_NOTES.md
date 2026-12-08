@@ -669,3 +669,4 @@ Once Phase 6 + a storefront review confirm ERPNext handles the full flow
 retire Shopify. The donation sync (CronJobs) and the shop CLIs would then
 either stop (Shopify gone) or flip direction (ERPNext → nowhere). Out of scope
 until Phase 6 lands.
+* Footer is compacted at tablet/phone widths (Shopify-like density): tablet 630→324px, phone 664→445px; links sit beside the logo above 640px and stack into two columns below it.
