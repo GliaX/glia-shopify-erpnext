@@ -265,6 +265,9 @@ can be wired at checkout. See OpenProject WP #1192 (Shopify to ERPNext Website M
 
 ### Storefront QA sweep (2026-12-08)
 
+* Footer payment methods now use Shopify's inline SVG icon set (Visa, Mastercard, Amex, Apple Pay, Google Pay, Shop Pay, Discover, Diners, Bancontact, Bizum, Satispay, iDEAL/Wero) instead of text labels.
+
+
 * Logged-in shoppers can now use the storefront cart/checkout/donations (`glia_guest_checkout` v0.1.3);
   the old `_require_guest` rejection broke one-time donations for signed-in donors.
 * Appeal pages (`/donate-*`) render a one-time donation control (presets + custom amount) because the
