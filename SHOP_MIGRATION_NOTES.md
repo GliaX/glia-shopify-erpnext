@@ -263,6 +263,19 @@ Missing: **dimensions** — Shopify has no L×W×H fields at all — and **Canad
 access** (developer-portal OAuth client + customer/contract number) before live rating
 can be wired at checkout. See OpenProject WP #1192 (Shopify to ERPNext Website Migration).
 
+### Volunteer opportunity applications — Nextcloud form embedded (2026-12-08)
+
+* Created Nextcloud Forms form **52 "Volunteer Opportunities Application"** (`cloud.glia.org`,
+  owner `tloubani`) with the Shopify questions: First/Last Name*, Email*, about-you*, optional
+  resume, and which opportunity. Public share with submit+embed:
+  `https://cloud.glia.org/apps/forms/s/sP4cPpfjttLbAM6594rrtged`.
+* Embedded in all five `/blog/get-involved/*` opportunity posts. Frappe strips `<iframe>` from
+  saved blog content, so the embed is injected client-side by `site.js`; dead HulkApps
+  `pxFormGenerator` widgets are removed at runtime.
+* Verified with a real submission through the embedded form and deleted afterwards.
+* Note: Nextcloud requires the share's `embed` permission for frame-ancestors to allow third-
+  party framing; without it the embed is blocked by `X-Frame-Options: SAMEORIGIN`.
+
 ### Steth of Hope paused; funds designated to Eric's project — 2026-12-07
 
 * Decision: the ~CAD 1,106 raised through the Steth-of-Hope donation product goes to **Eric's
