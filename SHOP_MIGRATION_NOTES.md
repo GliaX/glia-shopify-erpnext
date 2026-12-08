@@ -263,6 +263,19 @@ Missing: **dimensions** — Shopify has no L×W×H fields at all — and **Canad
 access** (developer-portal OAuth client + customer/contract number) before live rating
 can be wired at checkout. See OpenProject WP #1192 (Shopify to ERPNext Website Migration).
 
+### Restoring Care in Gaza campaign page rebuilt (2026-12-08)
+
+* `/restoring-care-in-gaza` now matches the Shopify page structure: two-column hero
+  (intro + sticky "Choose Your Impact" card), priority card with progress bar, Campaign
+  Journey, wide section images, three-pillar grid, horizontal Track Record timeline,
+  "What Your Donation Supports" list, Alana/Tommy partner cards and the final CTA tier grid.
+* The donation card has $10–$1,000 presets, a custom amount, monthly toggle and Donate Now;
+  one-time gifts go to the cart, monthly gifts start the Stripe recurring flow. Amounts are
+  charged in CAD (noted on the card) though campaign goals are stated in USD.
+* Campaign images are self-hosted in ERPNext; page HTML snapshot kept at
+  `erpnext-glia-theme/campaign-restoring-care-in-gaza.html`.
+* Fixed a script bug the rebuild exposed: the image-skeleton MutationObserver ran in `<head>`
+  before `document.body` existed, aborting later inline scripts (the donation widget).
 ### Storefront QA sweep (2026-12-08)
 
 * Footer payment methods now use Shopify's inline SVG icon set (Visa, Mastercard, Amex, Apple Pay, Google Pay, Shop Pay, Discover, Diners, Bancontact, Bizum, Satispay, iDEAL/Wero) instead of text labels.
