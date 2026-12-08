@@ -263,6 +263,19 @@ Missing: **dimensions** — Shopify has no L×W×H fields at all — and **Canad
 access** (developer-portal OAuth client + customer/contract number) before live rating
 can be wired at checkout. See OpenProject WP #1192 (Shopify to ERPNext Website Migration).
 
+### Volunteer form notifications via Flow/Windmill (2026-12-08)
+
+* The Flow ExApp on `auth.emlondon.ca` hosts **Windmill CE v1.603.4** (workspace `nextcloud`),
+  not a separate stack. (A duplicate k8s deployment was created by mistake and removed.)
+* Automation: script `u/admin/volunteer_form_notify` polls Nextcloud Forms form 52 every
+  2 minutes (`0 */2 * * * *`, America/Toronto), emails **info@glia.org** for each new
+  submission via the same SMTP relay the onboarding flow uses (`mail.tarek.org:465`,
+  `cloud@emlondon.ca`, secret `u/admin/smtp_password`), and records processed ids in the
+  `u/admin/volunteer_processed` variable so nothing is sent twice.
+* Why polling: Nextcloud Forms has no Flow event registration in this install, so a Flow
+  trigger cannot fire on submission; the schedule is the equivalent.
+* Verified end-to-end with a real submission: run result `{"new":1,"sent":[368]}`; test
+  submissions deleted and the processed list reset afterwards.
 ### Volunteer opportunity applications — Nextcloud form embedded (2026-12-08)
 
 * Created Nextcloud Forms form **52 "Volunteer Opportunities Application"** (`cloud.glia.org`,
