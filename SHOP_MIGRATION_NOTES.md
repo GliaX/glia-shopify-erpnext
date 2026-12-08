@@ -263,6 +263,17 @@ Missing: **dimensions** — Shopify has no L×W×H fields at all — and **Canad
 access** (developer-portal OAuth client + customer/contract number) before live rating
 can be wired at checkout. See OpenProject WP #1192 (Shopify to ERPNext Website Migration).
 
+### Storefront QA sweep (2026-12-08)
+
+* Logged-in shoppers can now use the storefront cart/checkout/donations (`glia_guest_checkout` v0.1.3);
+  the old `_require_guest` rejection broke one-time donations for signed-in donors.
+* Appeal pages (`/donate-*`) render a one-time donation control (presets + custom amount) because the
+  catalogue hides Add to Cart for non-priced appeal items.
+* Product cards get image skeletons while photos load; Explore-variant buttons now use the Glia teal
+  CTA instead of the default orange; donation-bar separations matched to live weight (2px/3px).
+* Devices nav now points at product pages (`/tourniquet`, `/kidney-cap`), not the legacy project pages.
+* Copy fixes: `donating*` asterisk removed from the Glia Project appeal; three blog posts' "Contact Us"
+  links corrected from `/` to `/contact`; duplicate Glia4Gaza thumbnail removed.
 ### Volunteer form notifications via Flow/Windmill (2026-12-08)
 
 * The Flow ExApp on `auth.emlondon.ca` hosts **Windmill CE v1.603.4** (workspace `nextcloud`),
